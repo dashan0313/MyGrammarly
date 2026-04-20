@@ -19,18 +19,24 @@ struct OllamaClient: Sendable {
     let model: String
 
     func check(text: String) async throws -> [GrammarError] {
+        debugLog("[Ollama] checking text: \(text.prefix(60))...")
         let request = OllamaClient.buildRequest(text: text, baseURL: baseURL, model: model)
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await URLSession.shared.data(for: request)
         } catch {
+            debugLog("[Ollama] connection failed: \(error)")
             throw OllamaClientError.connectionFailed(error.localizedDescription)
         }
         guard let httpResponse = response as? HTTPURLResponse,
               (200 ..< 300).contains(httpResponse.statusCode) else {
+            debugLog("[Ollama] bad status: \((response as? HTTPURLResponse)?.statusCode ?? -1)")
             throw OllamaClientError.invalidResponse
         }
-        return try OllamaClient.parseResponse(data: data)
+        debugLog("[Ollama] got response: \(data.count) bytes")
+        let result = try OllamaClient.parseResponse(data: data)
+        debugLog("[Ollama] parsed \(result.count) errors")
+        return result
     }
 
     static func buildRequest(text: String, baseURL: String, model: String) -> URLRequest {

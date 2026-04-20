@@ -28,7 +28,20 @@
       "Bash(git init:*)",
       "Bash(git add:*)",
       "Bash(git commit:*)",
-      "Bash(swift:*)"
+      "Bash(swift:*)",
+      "Bash(open:*)",
+      "Bash(pkill -f \"MyGrammarly.app\")",
+      "Bash(pkill -f \"MyGrammarly\")",
+      "Bash(/Users/dashan/git/MyGrammarly/MyGrammarly.app/Contents/MacOS/MyGrammarly)",
+      "Bash(git checkout:*)",
+      "Bash(rm -f /tmp/mygrammarly.log)",
+      "Read(//tmp/**)",
+      "Read(//private/tmp/**)",
+      "Bash(/Users/dashan/git/MyGrammarly/MyGrammarly/.build/debug/MyGrammarly)",
+      "Bash(java -cp languagetool-server.jar org.languagetool.server.HTTPServer --port 8081)",
+      "Bash(time curl:*)",
+      "Bash(python3 -m json.tool)",
+      "Bash(python3 -c ':*)"
     ]
   }
 }

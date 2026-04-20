@@ -8,10 +8,10 @@ final class AppCoordinator {
 
     init(appState: AppState) {
         self.appState = appState
-        let client = OllamaClient(baseURL: appState.ollamaBaseURL, model: appState.modelName)
+        let ltClient = LanguageToolClient()
         self.grammarEngine = GrammarEngine(
             debounceInterval: appState.debounceInterval,
-            checker: { text in try await client.check(text: text) }
+            checker: { text in try await ltClient.check(text: text) }
         )
         setupBindings()
         axMonitor.start()

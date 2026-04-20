@@ -44,6 +44,7 @@ final class AXMonitor {
     // MARK: - Public API
 
     func start() {
+        debugLog("start() — AXIsProcessTrusted: \(AXIsProcessTrusted())")
         notificationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
@@ -80,7 +81,10 @@ final class AXMonitor {
 
     private func switchToApp(_ app: NSRunningApplication) {
         let pid = app.processIdentifier
-        guard pid != currentAppPID else { return }
+        guard pid != currentAppPID else {
+            debugLog("switchToApp: same app, skip")
+            return
+        }
 
         tearDownAppObserver()
         tearDownValueObserver()
@@ -91,9 +95,11 @@ final class AXMonitor {
         var observer: AXObserver?
         let refcon = Unmanaged.passUnretained(self).toOpaque()
 
-        guard AXObserverCreate(pid, axObserverCallback, &observer) == .success,
-              let observer
-        else { return }
+        let createResult = AXObserverCreate(pid, axObserverCallback, &observer)
+        guard createResult == .success, let observer else {
+            debugLog("AXObserverCreate FAILED (\(createResult.rawValue)) for \(appName)")
+            return
+        }
 
         let appElement = AXUIElementCreateApplication(pid)
 
@@ -104,7 +110,10 @@ final class AXMonitor {
             refcon
         )
 
-        guard result == .success || result == .notificationAlreadyRegistered else { return }
+        guard result == .success || result == .notificationAlreadyRegistered else {
+            debugLog("AddNotification FAILED (\(result.rawValue)) for \(appName)")
+            return
+        }
 
         CFRunLoopAddSource(
             CFRunLoopGetMain(),
@@ -114,10 +123,16 @@ final class AXMonitor {
         appObserver = observer
 
         // Check whether the currently focused element is already a text field
-        let hasTextField = focusedTextElement(pid: pid) != nil
+        let textEl = focusedTextElement(pid: pid)
+        let hasTextField = textEl != nil
+        debugLog("switchToApp: \(appName) hasTextField=\(hasTextField)")
         onFocusChanged?(appName, hasTextField)
-        if let el = focusedTextElement(pid: pid) {
+        if let el = textEl {
             attachValueObserver(to: el, pid: pid)
+            if let text = axStringAttribute(el, kAXValueAttribute as CFString) {
+                debugLog("Initial text: \(text.prefix(80))")
+                onTextChanged?(text)
+            }
         }
     }
 
@@ -135,15 +150,36 @@ final class AXMonitor {
             guard let pid = currentAppPID else { return }
             let appName = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "Unknown"
 
-            if let textEl = focusedTextElement(pid: pid) {
+            // First try the element passed by the callback directly
+            let role = axStringAttribute(element, kAXRoleAttribute as CFString)
+
+            if let role, AXMonitor.textRoles.contains(role) {
+                debugLog("focusChanged: attaching to \(role)")
+                attachValueObserver(to: element, pid: pid)
+                onFocusChanged?(appName, true)
+                // Read initial text from newly focused field
+                if let text = axStringAttribute(element, kAXValueAttribute as CFString) {
+                    debugLog("focusChanged initial text: \(text.prefix(60))")
+                    onTextChanged?(text)
+                }
+            } else if let textEl = focusedTextElement(pid: pid) {
+                debugLog("focusChanged: fallback found text element")
                 attachValueObserver(to: textEl, pid: pid)
                 onFocusChanged?(appName, true)
+                if let text = axStringAttribute(textEl, kAXValueAttribute as CFString) {
+                    onTextChanged?(text)
+                }
             } else {
+                // Not a text field — ignore silently (don't spam logs)
                 onFocusChanged?(appName, false)
             }
 
         case valueChanged:
-            guard let text = axStringAttribute(element, kAXValueAttribute as CFString) else { return }
+            guard let text = axStringAttribute(element, kAXValueAttribute as CFString) else {
+                debugLog("valueChanged but no text")
+                return
+            }
+            debugLog("valueChanged: \(text.prefix(80))")
             onTextChanged?(text)
 
         default:
@@ -210,14 +246,16 @@ final class AXMonitor {
     private func focusedTextElement(pid: pid_t) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value) == .success,
-              let element = value
-        else { return nil }
+        let copyResult = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value)
+        guard copyResult == .success, let element = value else {
+            debugLog("focusedTextElement: CopyAttribute failed (\(copyResult.rawValue))")
+            return nil
+        }
 
         let axElement = element as! AXUIElement  // swiftlint:disable:this force_cast
-        guard let role = axStringAttribute(axElement, kAXRoleAttribute as CFString),
-              AXMonitor.textRoles.contains(role)
-        else { return nil }
+        let role = axStringAttribute(axElement, kAXRoleAttribute as CFString)
+        debugLog("focusedTextElement: role=\(role ?? "nil")")
+        guard let role, AXMonitor.textRoles.contains(role) else { return nil }
 
         return axElement
     }
