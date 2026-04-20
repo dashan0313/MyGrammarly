@@ -1,0 +1,5 @@
+.DS_Store
+MyGrammarly/.build/
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+DerivedData/
