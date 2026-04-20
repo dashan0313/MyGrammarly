@@ -24,8 +24,8 @@ struct MyGrammarlyApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            Text("Settings placeholder")
-                .frame(width: 300, height: 200)
+            SettingsView()
+                .environment(appState)
         }
     }
 
