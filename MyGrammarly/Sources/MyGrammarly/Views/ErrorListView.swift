@@ -1,0 +1,68 @@
+import SwiftUI
+
+struct ErrorListView: View {
+    @Environment(AppState.self) private var appState
+    let onFixOne: (GrammarError) -> Void
+    let onFixAll: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Header
+            HStack {
+                VStack(alignment: .leading) {
+                    Text("MyGrammarly").font(.headline)
+                    Text(appState.currentAppName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(appState.isPaused ? "Resume" : "Pause") {
+                    appState.isPaused.toggle()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+            Divider()
+
+            if appState.isChecking {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Checking...").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding()
+            } else if appState.errors.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.largeTitle)
+                        .foregroundStyle(.green)
+                    Text("No errors found")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(24)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(appState.errors) { error in
+                            ErrorRowView(error: error) { onFixOne(error) }
+                                .padding(.horizontal, 12)
+                            Divider()
+                        }
+                    }
+                }
+                .frame(maxHeight: 300)
+
+                Divider()
+
+                Button("Fix All (\(appState.errors.count))") { onFixAll() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .padding(8)
+            }
+        }
+        .frame(width: 320)
+    }
+}

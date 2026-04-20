@@ -2,33 +2,36 @@ import SwiftUI
 
 @main
 struct MyGrammarlyApp: App {
-    @State private var appState = AppState()
+    @State private var appState: AppState
+    @State private var coordinator: AppCoordinator
 
     var body: some Scene {
         MenuBarExtra {
-            ContentView()
-                .environment(appState)
+            ErrorListView(
+                onFixOne: { error in coordinator.fixOne(error) },
+                onFixAll: { coordinator.fixAll() }
+            )
+            .environment(appState)
         } label: {
-            Image(systemName: appState.menuBarIcon)
+            HStack(spacing: 2) {
+                Image(systemName: appState.menuBarIcon)
+                if appState.errorCount > 0 {
+                    Text("\(appState.errorCount)")
+                        .font(.caption2)
+                }
+            }
         }
+        .menuBarExtraStyle(.window)
 
         Settings {
             Text("Settings placeholder")
                 .frame(width: 300, height: 200)
         }
     }
-}
 
-struct ContentView: View {
-    @Environment(AppState.self) private var appState
-
-    var body: some View {
-        VStack {
-            Text("MyGrammarly")
-                .font(.headline)
-            Text("Errors: \(appState.errorCount)")
-        }
-        .padding()
-        .frame(width: 320)
+    init() {
+        let state = AppState()
+        _appState = State(initialValue: state)
+        _coordinator = State(initialValue: AppCoordinator(appState: state))
     }
 }
