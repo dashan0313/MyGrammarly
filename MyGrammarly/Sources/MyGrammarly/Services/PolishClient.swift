@@ -20,7 +20,7 @@ struct PolishClient: Sendable {
     let apiKey: String
     let model: String
 
-    init(apiKey: String, model: String = "nvidia/nemotron-3-super-120b-a12b:free") {
+    init(apiKey: String, model: String = "qwen/qwen-turbo") {
         self.apiKey = apiKey
         self.model = model
     }

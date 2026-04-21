@@ -38,7 +38,7 @@ final class AppCoordinator {
         axMonitor.onTextChanged = { [weak self] text in
             guard let self, !self.appState.isPaused, !self.isAppExcluded() else { return }
             self.grammarEngine.textDidChange(text)
-            // self.polishEngine.textDidChange(text)  // disabled: free models not reliable enough
+            self.polishEngine.textDidChange(text)
         }
 
         axMonitor.onFocusChanged = { [weak self] appName, hasTextField in
@@ -91,13 +91,14 @@ final class AppCoordinator {
                     for s in suggestions {
                         debugLog("[Coordinator] polish: '\(s.original.prefix(30))' → '\(s.correction.prefix(30))' offset=\(s.offset) len=\(s.length) kind=\(s.kind)")
                     }
-                    // Filter out suggestions that overlap with existing grammar errors
-                    let grammarRanges = self.appState.errors.map { $0.offset ..< ($0.offset + $0.length) }
+                    // Filter out suggestions that overlap with existing grammar or LT-style errors
+                    let existingRanges = (self.appState.errors + self.appState.polishErrors).map { $0.offset ..< ($0.offset + $0.length) }
                     let filtered = suggestions.filter { s in
                         let sRange = s.offset ..< (s.offset + s.length)
-                        return !grammarRanges.contains { $0.overlaps(sRange) }
+                        return !existingRanges.contains { $0.overlaps(sRange) }
                     }
-                    self.appState.polishErrors = filtered
+                    // Append to polishErrors (LT style rules are already there from grammarEngine)
+                    self.appState.polishErrors += filtered
                     self.refreshOverlay()
                 }
             }
