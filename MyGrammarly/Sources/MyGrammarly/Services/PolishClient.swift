@@ -18,7 +18,7 @@ struct PolishClient: Sendable {
     let baseURL: String
     let model: String
 
-    init(baseURL: String = "http://localhost:11434", model: String = "gemma3:12b") {
+    init(baseURL: String = "http://localhost:11434", model: String = "gemma3:4b") {
         self.baseURL = baseURL
         self.model = model
     }
@@ -40,10 +40,21 @@ struct PolishClient: Sendable {
         }
         debugLog("[Polish] got response: \(data.count) bytes")
         var errors = try parseResponse(data: data)
-        // Tag all results as polish suggestions
-        errors = errors.map { error in
+        // Tag as polish + fix offsets by searching for original text
+        errors = errors.compactMap { error in
             var e = error
             e.kind = .polish
+            // Don't trust LLM offsets — find the actual position
+            if let range = text.range(of: e.original) {
+                e = GrammarError(
+                    original: e.original,
+                    correction: e.correction,
+                    reason: e.reason,
+                    offset: text.distance(from: text.startIndex, to: range.lowerBound),
+                    length: text.distance(from: range.lowerBound, to: range.upperBound),
+                    kind: .polish
+                )
+            }
             return e
         }
         debugLog("[Polish] parsed \(errors.count) suggestions")
@@ -93,6 +104,7 @@ struct PolishClient: Sendable {
         }
 
         let rawResponse = stripMarkdownFences(ollamaResponse.response).trimmingCharacters(in: .whitespacesAndNewlines)
+        debugLog("[Polish] raw LLM output: \(rawResponse.prefix(300))")
 
         guard let jsonData = rawResponse.data(using: .utf8) else {
             throw PolishClientError.jsonParseError("Cannot encode response string as UTF-8")

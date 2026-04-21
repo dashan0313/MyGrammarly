@@ -7,6 +7,7 @@ final class UnderlineOverlay {
     private var overlayWindow: NSWindow?
     private var underlineView: UnderlineView?
     private var trackingTimer: Timer?
+    private var mouseMonitor: Any?
     private let tooltip = FixTooltipWindow()
 
     private var lastErrors: [GrammarError] = []
@@ -49,6 +50,7 @@ final class UnderlineOverlay {
 
     func hide() {
         stopTrackingTimer()
+        stopMouseMonitor()
         overlayWindow?.orderOut(nil)
         underlineView?.entries = []
         tooltip.hideNow()
@@ -71,25 +73,13 @@ final class UnderlineOverlay {
         window.isOpaque = false
         window.hasShadow = false
         window.level = .floating
-        window.ignoresMouseEvents = false  // need mouse for hover
+        window.ignoresMouseEvents = true  // click-through; we use global mouse monitor instead
         window.collectionBehavior = [.transient, .ignoresCycle]
         window.isReleasedWhenClosed = false
 
         let view = UnderlineView(frame: window.contentRect(forFrameRect: window.frame))
         view.autoresizingMask = [.width, .height]
-
-        view.onHoverError = { [weak self] error, screenRect in
-            self?.tooltip.cancelHide()
-            self?.tooltip.show(
-                error: error,
-                near: screenRect,
-                onFix: { [weak self] e in self?.onFix?(e) },
-                onIgnore: { [weak self] e in self?.onIgnore?(e) }
-            )
-        }
-        view.onHoverExit = { [weak self] in
-            self?.tooltip.hide()
-        }
+        // No hover callbacks on view — we use global mouse monitor instead
 
         window.contentView = view
         overlayWindow = window
@@ -174,10 +164,67 @@ final class UnderlineOverlay {
         return rect
     }
 
+    // MARK: - Global mouse monitor (hover detection without blocking clicks)
+
+    private var hoveredEntry: UnderlineEntry?
+
+    private func startMouseMonitor() {
+        guard mouseMonitor == nil else { return }
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.handleGlobalMouseMove(event)
+            }
+        }
+    }
+
+    private func stopMouseMonitor() {
+        if let monitor = mouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseMonitor = nil
+        }
+        hoveredEntry = nil
+    }
+
+    private func handleGlobalMouseMove(_ event: NSEvent) {
+        guard let view = underlineView, let window = overlayWindow else { return }
+
+        // Convert screen point to view-local
+        let screenPoint = NSEvent.mouseLocation
+        let windowPoint = window.convertPoint(fromScreen: screenPoint)
+        let localPoint = view.convert(windowPoint, from: nil)
+
+        // Check if mouse is over any hit rect
+        var found: UnderlineEntry?
+        for entry in view.entries {
+            if entry.hitRect.contains(localPoint) {
+                found = entry
+                break
+            }
+        }
+
+        if let entry = found {
+            if hoveredEntry?.error.id != entry.error.id {
+                hoveredEntry = entry
+                let screenRect = window.convertToScreen(entry.hitRect)
+                tooltip.cancelHide()
+                tooltip.show(
+                    error: entry.error,
+                    near: screenRect,
+                    onFix: { [weak self] e in self?.onFix?(e) },
+                    onIgnore: { [weak self] e in self?.onIgnore?(e) }
+                )
+            }
+        } else if hoveredEntry != nil {
+            hoveredEntry = nil
+            tooltip.hide()
+        }
+    }
+
     // MARK: - Polling
 
     private func startTrackingTimer() {
         guard trackingTimer == nil else { return }
+        startMouseMonitor()
         trackingTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.lastErrors.isEmpty, let element = self.lastElement else { return }
