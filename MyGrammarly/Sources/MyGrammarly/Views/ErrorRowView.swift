@@ -10,7 +10,9 @@ struct ErrorRowView: View {
                 HStack(spacing: 4) {
                     Text(error.original)
                         .strikethrough()
-                        .foregroundStyle(.red)
+                        .foregroundStyle(error.kind == .polish
+                            ? Color(red: 0.8, green: 0.6, blue: 0.2)
+                            : .red)
                     Image(systemName: "arrow.right")
                         .font(.caption)
                         .foregroundStyle(.secondary)

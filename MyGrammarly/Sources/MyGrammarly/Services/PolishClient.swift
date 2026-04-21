@@ -20,38 +20,49 @@ struct PolishClient: Sendable {
     let apiKey: String
     let model: String
 
-    init(apiKey: String, model: String = "gemini-2.0-flash") {
+    init(apiKey: String, model: String = "nvidia/nemotron-3-super-120b-a12b:free") {
         self.apiKey = apiKey
         self.model = model
     }
 
     private static let systemPrompt = """
-    You are an English writing style improver. Find phrases that can be written more clearly, concisely, or naturally. Do NOT report spelling or grammar errors.
+    You are an English writing style improver. Find SHORT phrases (2-6 words) that can be simplified. Do NOT report spelling or grammar errors.
+
+    Rules:
+    - Each "original" must be a SHORT phrase (2-6 words), not a full clause or sentence
+    - "original" must appear EXACTLY in the source text (character-perfect match)
+    - "correction" should be a direct drop-in replacement
+    - Maximum 3 suggestions per text
 
     Return ONLY a JSON array. Each object:
-    - "original": exact text to improve (must match source exactly)
-    - "correction": improved version
-    - "reason": brief explanation (under 10 words)
-    - "offset": character offset from start
-    - "length": character length of original
+    - "original": the exact short phrase to improve (2-6 words)
+    - "correction": shorter/clearer replacement
+    - "reason": brief explanation (under 8 words)
 
-    Focus on: wordiness, awkward phrasing, passive voice, redundancy.
+    Examples of GOOD suggestions:
+    - "a large number of" → "many"
+    - "was being discussed by" → "discussed by"
+    - "in order to" → "to"
+    - "at this point in time" → "now"
+
     If the text is already well-written, return [].
     No text outside the JSON array.
     """
 
     func check(text: String) async throws -> [GrammarError] {
-        debugLog("[Polish] checking \(text.count) chars via Gemini...")
-        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)")!
+        debugLog("[Polish] checking \(text.count) chars via OpenRouter...")
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 30
 
         let body: [String: Any] = [
-            "contents": [
-                ["parts": [["text": "\(Self.systemPrompt)\n\nText to improve:\n\(text)"]]]
+            "model": model,
+            "messages": [
+                ["role": "system", "content": Self.systemPrompt],
+                ["role": "user", "content": text]
             ]
         ]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
@@ -75,12 +86,12 @@ struct PolishClient: Sendable {
         }
 
         debugLog("[Polish] got response: \(data.count) bytes")
-        var errors = try parseGeminiResponse(data: data)
+        var errors = try parseResponse(data: data)
 
         // Fix offsets by searching for original text (LLM offsets unreliable)
         errors = errors.compactMap { error in
             guard let range = text.range(of: error.original) else {
-                debugLog("[Polish] couldn't find '\(error.original)' in text, skipping")
+                debugLog("[Polish] couldn't find '\(error.original.prefix(30))' in text, skipping")
                 return nil
             }
             return GrammarError(
@@ -97,33 +108,46 @@ struct PolishClient: Sendable {
         return errors
     }
 
-    private func parseGeminiResponse(data: Data) throws -> [GrammarError] {
-        struct GeminiResponse: Decodable {
-            struct Candidate: Decodable {
-                struct Content: Decodable {
-                    struct Part: Decodable {
-                        let text: String
-                    }
-                    let parts: [Part]
+    private func parseResponse(data: Data) throws -> [GrammarError] {
+        struct OpenRouterResponse: Decodable {
+            struct Choice: Decodable {
+                struct Message: Decodable {
+                    let content: String
                 }
-                let content: Content
+                let message: Message
             }
-            let candidates: [Candidate]?
+            let choices: [Choice]?
+            let error: ResponseError?
+        }
+        struct ResponseError: Decodable {
+            let message: String
         }
 
-        let gemini = try JSONDecoder().decode(GeminiResponse.self, from: data)
-        guard let text = gemini.candidates?.first?.content.parts.first?.text else {
-            throw PolishClientError.jsonParseError("No text in Gemini response")
+        let decoded = try JSONDecoder().decode(OpenRouterResponse.self, from: data)
+        if let err = decoded.error {
+            throw PolishClientError.jsonParseError(err.message)
+        }
+        guard let content = decoded.choices?.first?.message.content else {
+            throw PolishClientError.jsonParseError("No content in response")
         }
 
-        let cleaned = stripMarkdownFences(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = stripMarkdownFences(content).trimmingCharacters(in: .whitespacesAndNewlines)
         debugLog("[Polish] raw output: \(cleaned.prefix(200))")
 
         guard let jsonData = cleaned.data(using: .utf8) else {
             throw PolishClientError.jsonParseError("Cannot encode as UTF-8")
         }
 
-        return try JSONDecoder().decode([GrammarError].self, from: jsonData)
+        // LLM returns without offset/length — decode a simpler struct
+        struct Suggestion: Decodable {
+            let original: String
+            let correction: String
+            let reason: String
+        }
+        let suggestions = try JSONDecoder().decode([Suggestion].self, from: jsonData)
+        return suggestions.map {
+            GrammarError(original: $0.original, correction: $0.correction, reason: $0.reason, offset: 0, length: 0)
+        }
     }
 
     private func stripMarkdownFences(_ text: String) -> String {

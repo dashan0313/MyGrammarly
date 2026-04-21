@@ -13,7 +13,30 @@ final class AppState {
     var ollamaBaseURL: String = "http://localhost:11434"
     var modelName: String = "gemma3:12b"
     var debounceInterval: Double = 0.5
-    var excludedBundleIDs: Set<String> = ["com.apple.Terminal", "com.apple.dt.Xcode"]
+    var excludedBundleIDs: Set<String> = [
+        // Terminals
+        "com.apple.Terminal",
+        "net.kovidgoyal.kitty",
+        "com.googlecode.iterm2",
+        "dev.warp.Warp-Stable",
+        "com.tabbyml.tabby",
+        // IDEs & code editors
+        "com.apple.dt.Xcode",
+        "com.jetbrains.intellij",
+        "com.jetbrains.intellij.ce",
+        "com.jetbrains.WebStorm",
+        "com.jetbrains.pycharm",
+        "com.jetbrains.CLion",
+        "com.jetbrains.goland",
+        "com.jetbrains.rider",
+        "com.jetbrains.rubymine",
+        "com.jetbrains.PhpStorm",
+        "com.jetbrains.datagrip",
+        "com.microsoft.VSCode",
+        "com.sublimetext.4",
+        "com.panic.Nova",
+        "com.todesktop.230313mzl4w4u92",  // Cursor
+    ]
 
     var menuBarIcon: String {
         if isPaused || !isMonitoring { return "minus.circle" }

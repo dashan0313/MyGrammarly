@@ -5,6 +5,10 @@ struct ErrorListView: View {
     let onFixOne: (GrammarError) -> Void
     let onFixAll: () -> Void
 
+    private var allErrors: [GrammarError] {
+        appState.errors + appState.polishErrors
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Header
@@ -27,13 +31,15 @@ struct ErrorListView: View {
 
             Divider()
 
-            if appState.isChecking {
+            if appState.isChecking || appState.isPolishing {
                 HStack {
                     ProgressView().controlSize(.small)
                     Text("Checking...").font(.caption).foregroundStyle(.secondary)
                 }
                 .padding()
-            } else if appState.errors.isEmpty {
+            }
+
+            if allErrors.isEmpty && !appState.isChecking && !appState.isPolishing {
                 VStack(spacing: 8) {
                     Image(systemName: "checkmark.circle")
                         .font(.largeTitle)
@@ -43,10 +49,10 @@ struct ErrorListView: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(24)
-            } else {
+            } else if !allErrors.isEmpty {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(appState.errors) { error in
+                        ForEach(allErrors) { error in
                             ErrorRowView(error: error) { onFixOne(error) }
                                 .padding(.horizontal, 12)
                             Divider()
@@ -57,7 +63,7 @@ struct ErrorListView: View {
 
                 Divider()
 
-                Button("Fix All (\(appState.errors.count))") { onFixAll() }
+                Button("Fix All (\(allErrors.count))") { onFixAll() }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
                     .padding(8)

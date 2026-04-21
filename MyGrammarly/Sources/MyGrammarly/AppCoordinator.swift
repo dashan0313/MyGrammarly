@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 @MainActor
 final class AppCoordinator {
@@ -15,8 +15,8 @@ final class AppCoordinator {
             debounceInterval: appState.debounceInterval,
             checker: { text in try await ltClient.check(text: text) }
         )
-        let geminiKey = ProcessInfo.processInfo.environment["GEMINI_API_KEY"] ?? "AIzaSyDizMyg-a4Uzq_FXaj6KEDDFvA5puwT4uA"
-        let polishClient = PolishClient(apiKey: geminiKey)
+        let openRouterKey = ProcessInfo.processInfo.environment["OPENROUTER_API_KEY"] ?? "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"
+        let polishClient = PolishClient(apiKey: openRouterKey)
         self.polishEngine = GrammarEngine(
             debounceInterval: 3.0,
             checker: { text in try await polishClient.check(text: text) }
@@ -36,9 +36,9 @@ final class AppCoordinator {
 
     private func setupBindings() {
         axMonitor.onTextChanged = { [weak self] text in
-            guard let self, !self.appState.isPaused else { return }
+            guard let self, !self.appState.isPaused, !self.isAppExcluded() else { return }
             self.grammarEngine.textDidChange(text)
-            self.polishEngine.textDidChange(text)
+            // self.polishEngine.textDidChange(text)  // disabled: free models not reliable enough
         }
 
         axMonitor.onFocusChanged = { [weak self] appName, hasTextField in
@@ -46,8 +46,12 @@ final class AppCoordinator {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.appState.currentAppName = appName
-                self.appState.isMonitoring = hasTextField
-                if !hasTextField {
+
+                // Check if this app is excluded
+                let isExcluded = self.isAppExcluded()
+                self.appState.isMonitoring = hasTextField && !isExcluded
+
+                if !hasTextField || isExcluded {
                     await self.grammarEngine.reset()
                     await self.polishEngine.reset()
                     self.appState.errors = []
@@ -79,9 +83,19 @@ final class AppCoordinator {
             guard let self else { return }
             await polishEngine.setOnErrorsChanged { [weak self] suggestions in
                 guard let self else { return }
+                debugLog("[Coordinator] polishEngine returned \(suggestions.count) suggestions")
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    self.appState.polishErrors = suggestions
+                    for s in suggestions {
+                        debugLog("[Coordinator] polish: '\(s.original.prefix(30))' → '\(s.correction.prefix(30))' offset=\(s.offset) len=\(s.length) kind=\(s.kind)")
+                    }
+                    // Filter out suggestions that overlap with existing grammar errors
+                    let grammarRanges = self.appState.errors.map { $0.offset ..< ($0.offset + $0.length) }
+                    let filtered = suggestions.filter { s in
+                        let sRange = s.offset ..< (s.offset + s.length)
+                        return !grammarRanges.contains { $0.overlaps(sRange) }
+                    }
+                    self.appState.polishErrors = filtered
                     self.refreshOverlay()
                 }
             }
@@ -108,6 +122,14 @@ final class AppCoordinator {
             }
             self.refreshOverlay()
         }
+    }
+
+    private func isAppExcluded() -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let bundleID = app.bundleIdentifier else { return false }
+        // Exact match or prefix match (covers com.jetbrains.*)
+        return appState.excludedBundleIDs.contains(bundleID) ||
+               appState.excludedBundleIDs.contains(where: { bundleID.hasPrefix($0) })
     }
 
     func fixOne(_ error: GrammarError) {
