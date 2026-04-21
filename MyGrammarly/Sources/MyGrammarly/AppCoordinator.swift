@@ -38,7 +38,8 @@ final class AppCoordinator {
         axMonitor.onTextChanged = { [weak self] text in
             guard let self, !self.appState.isPaused, !self.isAppExcluded() else { return }
             self.grammarEngine.textDidChange(text)
-            self.polishEngine.textDidChange(text)
+            // Polish disabled: needs GPT-4o/Claude level model for reliable short-phrase suggestions
+            // self.polishEngine.textDidChange(text)
         }
 
         axMonitor.onFocusChanged = { [weak self] appName, hasTextField in
