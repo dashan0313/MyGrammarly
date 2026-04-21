@@ -24,40 +24,70 @@ struct TextReplacer {
 
     @discardableResult
     static func replaceInApp(element: AXUIElement, currentText: String, error: GrammarError) -> Bool {
-        let newText = applyFix(to: currentText, error: error)
-        if setAXValue(element: element, text: newText) { return true }
-        return replaceViaClipboard(element: element, newText: newText)
+        // Try targeted replacement first (preserves formatting)
+        if replaceRange(element: element, offset: error.offset, length: error.length, replacement: error.correction) {
+            return true
+        }
+        // Fallback: clipboard-based targeted replacement
+        return replaceRangeViaClipboard(element: element, offset: error.offset, length: error.length, replacement: error.correction)
     }
 
     @discardableResult
     static func replaceAllInApp(element: AXUIElement, currentText: String, errors: [GrammarError]) -> Bool {
-        let newText = applyAllFixes(to: currentText, errors: errors)
-        if setAXValue(element: element, text: newText) { return true }
-        return replaceViaClipboard(element: element, newText: newText)
+        // Apply from end to start so earlier offsets stay valid
+        let sorted = errors.sorted { $0.offset > $1.offset }
+        var success = true
+        for error in sorted {
+            if !replaceInApp(element: element, currentText: currentText, error: error) {
+                success = false
+            }
+        }
+        return success
     }
 
-    // MARK: - Private helpers
+    // MARK: - Private: targeted range replacement via AX
 
-    private static func setAXValue(element: AXUIElement, text: String) -> Bool {
-        AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFTypeRef) == .success
+    private static func replaceRange(element: AXUIElement, offset: Int, length: Int, replacement: String) -> Bool {
+        // Step 1: Select the error text range
+        var cfRange = CFRange(location: offset, length: length)
+        guard let rangeValue = AXValueCreate(.cfRange, &cfRange) else { return false }
+        let selectResult = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, rangeValue)
+        guard selectResult == .success else {
+            debugLog("[TextReplacer] setSelectedTextRange failed: \(selectResult.rawValue)")
+            return false
+        }
+
+        // Step 2: Replace selected text (preserves surrounding formatting)
+        let replaceResult = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, replacement as CFTypeRef)
+        guard replaceResult == .success else {
+            debugLog("[TextReplacer] setSelectedText failed: \(replaceResult.rawValue)")
+            return false
+        }
+
+        return true
     }
 
-    private static func replaceViaClipboard(element: AXUIElement, newText: String) -> Bool {
+    // MARK: - Private: clipboard fallback for single range
+
+    private static func replaceRangeViaClipboard(element: AXUIElement, offset: Int, length: Int, replacement: String) -> Bool {
+        // Select the range via AX
+        var cfRange = CFRange(location: offset, length: length)
+        guard let rangeValue = AXValueCreate(.cfRange, &cfRange) else { return false }
+        let selectResult = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, rangeValue)
+        guard selectResult == .success else { return false }
+
+        // Paste replacement via clipboard
         let pasteboard = NSPasteboard.general
         let saved = pasteboard.string(forType: .string)
-
         pasteboard.clearContents()
-        pasteboard.setString(newText, forType: .string)
+        pasteboard.setString(replacement, forType: .string)
 
-        simulateKeyPress(virtualKey: 0x00, flags: .maskCommand) // Cmd+A
+        usleep(50_000) // 50ms for selection to settle
         simulateKeyPress(virtualKey: 0x09, flags: .maskCommand) // Cmd+V
 
-        // Restore previous clipboard after a brief delay so paste completes first
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             pasteboard.clearContents()
-            if let saved {
-                pasteboard.setString(saved, forType: .string)
-            }
+            if let saved { pasteboard.setString(saved, forType: .string) }
         }
         return true
     }

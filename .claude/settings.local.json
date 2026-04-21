@@ -41,7 +41,8 @@
       "Bash(java -cp languagetool-server.jar org.languagetool.server.HTTPServer --port 8081)",
       "Bash(time curl:*)",
       "Bash(python3 -m json.tool)",
-      "Bash(python3 -c ':*)"
+      "Bash(python3 -c ':*)",
+      "Bash(log show:*)"
     ]
   }
 }

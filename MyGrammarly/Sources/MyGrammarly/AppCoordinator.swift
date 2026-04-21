@@ -15,6 +15,7 @@ final class AppCoordinator {
             checker: { text in try await ltClient.check(text: text) }
         )
         setupBindings()
+        setupOverlayCallbacks()
         axMonitor.start()
     }
 
@@ -57,6 +58,18 @@ final class AppCoordinator {
                     self?.appState.isChecking = isChecking
                 }
             }
+        }
+    }
+
+    private func setupOverlayCallbacks() {
+        underlineOverlay.onFix = { [weak self] error in
+            self?.fixOne(error)
+        }
+        underlineOverlay.onIgnore = { [weak self] error in
+            guard let self else { return }
+            // Remove from current errors without replacing text
+            self.appState.errors.removeAll { $0.id == error.id }
+            self.underlineOverlay.update(errors: self.appState.errors, element: self.axMonitor.currentElement)
         }
     }
 
