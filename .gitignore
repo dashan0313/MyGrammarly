@@ -3,3 +3,7 @@ MyGrammarly/.build/
 *.xcuserstate
 *.xcworkspace/xcuserdata/
 DerivedData/
+LanguageTool/
+WritingTools/
+MyGrammarly.app/
+/tmp/mygrammarly.log
