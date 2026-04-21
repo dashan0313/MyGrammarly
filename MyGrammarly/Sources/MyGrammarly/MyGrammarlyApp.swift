@@ -13,12 +13,11 @@ struct MyGrammarlyApp: App {
             )
             .environment(appState)
         } label: {
-            HStack(spacing: 1) {
-                Text("\u{26F0}\u{FE0F}")
-                    .font(.system(size: 14))
+            HStack(spacing: 2) {
+                Image(systemName: appState.menuBarIcon)
                 if appState.errorCount > 0 {
                     Text("\(appState.errorCount)")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.caption2)
                 }
             }
         }

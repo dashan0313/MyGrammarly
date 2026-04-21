@@ -69,6 +69,7 @@ struct ErrorListView: View {
                     .padding(8)
             }
             Divider()
+                .padding(.top, 4)
 
             Button("Quit MyGrammarly") {
                 NSApplication.shared.terminate(nil)
@@ -76,7 +77,7 @@ struct ErrorListView: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .font(.caption)
-            .padding(.bottom, 8)
+            .padding(.vertical, 6)
         }
         .frame(width: 320)
     }
