@@ -3,15 +3,13 @@ import Foundation
 enum PolishClientError: Error, LocalizedError {
     case connectionFailed(String)
     case invalidResponse(Int)
-    case jsonParseError(String)
     case rateLimited
 
     var errorDescription: String? {
         switch self {
         case .connectionFailed(let msg): "Connection failed: \(msg)"
         case .invalidResponse(let code): "Invalid response (HTTP \(code))"
-        case .jsonParseError(let msg): "JSON parse error: \(msg)"
-        case .rateLimited: "Rate limited — will retry later"
+        case .rateLimited: "Rate limited"
         }
     }
 }
@@ -25,43 +23,59 @@ struct PolishClient: Sendable {
         self.model = model
     }
 
-    private static let systemPrompt = """
-    You are an English writing style improver. Find SHORT phrases (2-6 words) that can be simplified. Do NOT report spelling or grammar errors.
-
-    Rules:
-    - Each "original" must be a SHORT phrase (2-6 words), not a full clause or sentence
-    - "original" must appear EXACTLY in the source text (character-perfect match)
-    - "correction" should be a direct drop-in replacement
-    - Maximum 3 suggestions per text
-
-    Return ONLY a JSON array. Each object:
-    - "original": the exact short phrase to improve (2-6 words)
-    - "correction": shorter/clearer replacement
-    - "reason": brief explanation (under 8 words)
-
-    Examples of GOOD suggestions:
-    - "a large number of" → "many"
-    - "was being discussed by" → "discussed by"
-    - "in order to" → "to"
-    - "at this point in time" → "now"
-
-    If the text is already well-written, return [].
-    No text outside the JSON array.
-    """
-
     func check(text: String) async throws -> [GrammarError] {
-        debugLog("[Polish] checking \(text.count) chars via OpenRouter...")
+        let sentences = splitSentences(text)
+        var results: [GrammarError] = []
 
+        for sentence in sentences {
+            let trimmed = sentence.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Skip short, non-English, or technical-looking lines
+            if trimmed.count < 20 { continue }
+            if trimmed.filter({ $0.isASCII && $0.isLetter }).count < trimmed.count / 3 { continue }
+            if trimmed.contains("://") || trimmed.hasPrefix("$") || trimmed.hasPrefix("%") { continue }
+
+            guard let rewritten = try await rewrite(trimmed) else { continue }
+            let cleanRewritten = rewritten.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            // Skip if unchanged
+            if cleanRewritten == trimmed { continue }
+            // Skip if only case/punctuation difference
+            let normOrig = trimmed.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
+            let normNew = cleanRewritten.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
+            if normOrig == normNew { continue }
+            // Skip if rewrite is longer (should be more concise, allow 10% growth)
+            if cleanRewritten.count > Int(Double(trimmed.count) * 1.1) { continue }
+            // Skip if change is too minor (less than 15% of chars changed)
+            let editDistance = Self.levenshteinRatio(normOrig, normNew)
+            if editDistance > 0.85 { continue }  // >85% similar = trivial change, skip
+
+            results.append(GrammarError(
+                original: trimmed,
+                correction: cleanRewritten,
+                reason: "Style",
+                offset: sentence.offset,
+                length: trimmed.count,
+                kind: .polish
+            ))
+        }
+
+        debugLog("[Polish] found \(results.count) style suggestions from \(sentences.count) sentences")
+        return results
+    }
+
+    // MARK: - LLM rewrite
+
+    private func rewrite(_ text: String) async throws -> String? {
         var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.timeoutInterval = 30
+        request.timeoutInterval = 20
 
         let body: [String: Any] = [
             "model": model,
             "messages": [
-                ["role": "system", "content": Self.systemPrompt],
+                ["role": "system", "content": "You are a strict writing editor. Only rewrite if the text has CLEAR problems: wordiness, passive voice, redundancy, or awkward phrasing. If the text is already concise, clear, and professional, output it EXACTLY unchanged. Do not rephrase good writing. Output ONLY the text, nothing else."],
                 ["role": "user", "content": text]
             ]
         ]
@@ -71,95 +85,72 @@ struct PolishClient: Sendable {
         do {
             (data, response) = try await URLSession.shared.data(for: request)
         } catch {
-            debugLog("[Polish] connection failed: \(error)")
             throw PolishClientError.connectionFailed(error.localizedDescription)
         }
 
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
-        if statusCode == 429 {
-            debugLog("[Polish] rate limited")
-            throw PolishClientError.rateLimited
-        }
-        guard statusCode == 200 else {
-            debugLog("[Polish] bad status: \(statusCode)")
-            throw PolishClientError.invalidResponse(statusCode)
-        }
+        if statusCode == 429 { throw PolishClientError.rateLimited }
+        guard statusCode == 200 else { throw PolishClientError.invalidResponse(statusCode) }
 
-        debugLog("[Polish] got response: \(data.count) bytes")
-        var errors = try parseResponse(data: data)
-
-        // Fix offsets by searching for original text (LLM offsets unreliable)
-        errors = errors.compactMap { error in
-            guard let range = text.range(of: error.original) else {
-                debugLog("[Polish] couldn't find '\(error.original.prefix(30))' in text, skipping")
-                return nil
-            }
-            return GrammarError(
-                original: error.original,
-                correction: error.correction,
-                reason: error.reason,
-                offset: text.distance(from: text.startIndex, to: range.lowerBound),
-                length: text.distance(from: range.lowerBound, to: range.upperBound),
-                kind: .polish
-            )
-        }
-
-        debugLog("[Polish] parsed \(errors.count) suggestions")
-        return errors
-    }
-
-    private func parseResponse(data: Data) throws -> [GrammarError] {
-        struct OpenRouterResponse: Decodable {
+        struct Response: Decodable {
             struct Choice: Decodable {
-                struct Message: Decodable {
-                    let content: String
-                }
+                struct Message: Decodable { let content: String }
                 let message: Message
             }
             let choices: [Choice]?
-            let error: ResponseError?
-        }
-        struct ResponseError: Decodable {
-            let message: String
         }
 
-        let decoded = try JSONDecoder().decode(OpenRouterResponse.self, from: data)
-        if let err = decoded.error {
-            throw PolishClientError.jsonParseError(err.message)
-        }
-        guard let content = decoded.choices?.first?.message.content else {
-            throw PolishClientError.jsonParseError("No content in response")
-        }
-
-        let cleaned = stripMarkdownFences(content).trimmingCharacters(in: .whitespacesAndNewlines)
-        debugLog("[Polish] raw output: \(cleaned.prefix(200))")
-
-        guard let jsonData = cleaned.data(using: .utf8) else {
-            throw PolishClientError.jsonParseError("Cannot encode as UTF-8")
-        }
-
-        // LLM returns without offset/length — decode a simpler struct
-        struct Suggestion: Decodable {
-            let original: String
-            let correction: String
-            let reason: String
-        }
-        let suggestions = try JSONDecoder().decode([Suggestion].self, from: jsonData)
-        return suggestions.map {
-            GrammarError(original: $0.original, correction: $0.correction, reason: $0.reason, offset: 0, length: 0)
-        }
+        let decoded = try JSONDecoder().decode(Response.self, from: data)
+        return decoded.choices?.first?.message.content
     }
 
-    private func stripMarkdownFences(_ text: String) -> String {
-        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if result.hasPrefix("```json") {
-            result = String(result.dropFirst("```json".count))
-        } else if result.hasPrefix("```") {
-            result = String(result.dropFirst("```".count))
+    // MARK: - Sentence splitting
+
+    struct Sentence {
+        let text: String
+        let offset: Int
+    }
+
+    private func splitSentences(_ text: String) -> [Sentence] {
+        var sentences: [Sentence] = []
+        var current = ""
+        var offset = 0
+
+        for (i, char) in text.enumerated() {
+            current.append(char)
+            if char == "." || char == "!" || char == "?" || char == "\n" {
+                let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    sentences.append(Sentence(text: trimmed, offset: offset))
+                }
+                current = ""
+                offset = i + 1
+            }
         }
-        if result.hasSuffix("```") {
-            result = String(result.dropLast("```".count))
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            sentences.append(Sentence(text: trimmed, offset: offset))
         }
-        return result
+        return sentences
+    }
+
+    // MARK: - Similarity check
+
+    /// Returns ratio 0.0 (completely different) to 1.0 (identical)
+    static func levenshteinRatio(_ a: String, _ b: String) -> Double {
+        let a = Array(a), b = Array(b)
+        let m = a.count, n = b.count
+        if m == 0 && n == 0 { return 1.0 }
+        var dp = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
+        for i in 0...m { dp[i][0] = i }
+        for j in 0...n { dp[0][j] = j }
+        for i in 1...m {
+            for j in 1...n {
+                dp[i][j] = a[i-1] == b[j-1]
+                    ? dp[i-1][j-1]
+                    : 1 + min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1])
+            }
+        }
+        return 1.0 - Double(dp[m][n]) / Double(max(m, n))
     }
 }

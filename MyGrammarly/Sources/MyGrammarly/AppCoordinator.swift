@@ -7,6 +7,7 @@ final class AppCoordinator {
     let grammarEngine: GrammarEngine
     let polishEngine: GrammarEngine
     private let underlineOverlay = UnderlineOverlay()
+    private var fixedSentences: Set<String> = []  // sentences already polished, skip on next check
 
     init(appState: AppState) {
         self.appState = appState
@@ -38,8 +39,7 @@ final class AppCoordinator {
         axMonitor.onTextChanged = { [weak self] text in
             guard let self, !self.appState.isPaused, !self.isAppExcluded() else { return }
             self.grammarEngine.textDidChange(text)
-            // Polish disabled: needs GPT-4o/Claude level model for reliable short-phrase suggestions
-            // self.polishEngine.textDidChange(text)
+            self.polishEngine.textDidChange(text)
         }
 
         axMonitor.onFocusChanged = { [weak self] appName, hasTextField in
@@ -57,6 +57,7 @@ final class AppCoordinator {
                     await self.polishEngine.reset()
                     self.appState.errors = []
                     self.appState.polishErrors = []
+                    self.fixedSentences.removeAll()
                     self.underlineOverlay.hide()
                 }
             }
@@ -92,14 +93,9 @@ final class AppCoordinator {
                     for s in suggestions {
                         debugLog("[Coordinator] polish: '\(s.original.prefix(30))' → '\(s.correction.prefix(30))' offset=\(s.offset) len=\(s.length) kind=\(s.kind)")
                     }
-                    // Filter out suggestions that overlap with existing grammar or LT-style errors
-                    let existingRanges = (self.appState.errors + self.appState.polishErrors).map { $0.offset ..< ($0.offset + $0.length) }
-                    let filtered = suggestions.filter { s in
-                        let sRange = s.offset ..< (s.offset + s.length)
-                        return !existingRanges.contains { $0.overlaps(sRange) }
-                    }
-                    // Append to polishErrors (LT style rules are already there from grammarEngine)
-                    self.appState.polishErrors += filtered
+                    // Filter out sentences that user already fixed
+                    let filtered = suggestions.filter { !self.fixedSentences.contains($0.correction) && !self.fixedSentences.contains($0.original) }
+                    self.appState.polishErrors = filtered
                     self.refreshOverlay()
                 }
             }
@@ -118,8 +114,8 @@ final class AppCoordinator {
         }
         underlineOverlay.onIgnore = { [weak self] error in
             guard let self else { return }
-            // Remove from the appropriate list based on kind
             if error.kind == .polish {
+                self.fixedSentences.insert(error.original)
                 self.appState.polishErrors.removeAll { $0.id == error.id }
             } else {
                 self.appState.errors.removeAll { $0.id == error.id }
@@ -141,6 +137,9 @@ final class AppCoordinator {
               let element = axMonitor.currentElement else { return }
         _ = TextReplacer.replaceInApp(element: element, currentText: text, error: error)
         if error.kind == .polish {
+            // Remember both original and correction so we don't suggest again
+            fixedSentences.insert(error.original)
+            fixedSentences.insert(error.correction)
             appState.polishErrors.removeAll { $0.id == error.id }
         } else {
             appState.errors.removeAll { $0.id == error.id }

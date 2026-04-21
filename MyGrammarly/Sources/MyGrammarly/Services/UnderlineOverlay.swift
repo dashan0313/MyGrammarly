@@ -113,24 +113,9 @@ final class UnderlineOverlay {
         var entries: [UnderlineEntry] = []
 
         for error in errors {
-            guard let axRect = axBoundsForRange(
-                element: element,
-                offset: error.offset,
-                length: error.length
-            ) else { continue }
+            let rects = boundsPerLine(element: element, offset: error.offset, length: error.length, primaryHeight: primaryHeight, screenFrame: screenFrame)
 
-            let appKitY = primaryHeight - axRect.origin.y - axRect.size.height
-            let localX = axRect.origin.x - screenFrame.origin.x
-            let localY = appKitY - screenFrame.origin.y
-
-            // Underline rect: thin line below text with 2pt gap
-            let drawRect = CGRect(x: localX, y: localY - 2, width: axRect.size.width, height: 3)
-
-            // Hit rect: taller area for easier hovering (extends into text area)
-            let hitRect = CGRect(x: localX - 2, y: localY - 6, width: axRect.size.width + 4, height: axRect.size.height + 8)
-
-            if localY >= -50 && localY <= screenFrame.size.height + 50 &&
-               localX >= -50 && localX <= screenFrame.size.width + 50 {
+            for (drawRect, hitRect) in rects {
                 entries.append(UnderlineEntry(rect: drawRect, hitRect: hitRect, error: error))
             }
         }
@@ -142,6 +127,63 @@ final class UnderlineOverlay {
         } else {
             window.orderOut(nil)
         }
+    }
+
+    // MARK: - Per-line bounds calculation
+
+    private func boundsPerLine(element: AXUIElement, offset: Int, length: Int, primaryHeight: CGFloat, screenFrame: CGRect) -> [(drawRect: CGRect, hitRect: CGRect)] {
+        // For short ranges (single word), just query directly
+        if length <= 30 {
+            guard let axRect = axBoundsForRange(element: element, offset: offset, length: length) else { return [] }
+            return [convertToViewRects(axRect: axRect, primaryHeight: primaryHeight, screenFrame: screenFrame)].compactMap { $0 }
+        }
+
+        // For long ranges, sample single chars to find line boundaries by Y position
+        struct LineSpan { var startOffset: Int; var endOffset: Int; var y: CGFloat }
+        var lines: [LineSpan] = []
+
+        let step = max(1, length / 40) // sample ~40 points
+        var i = offset
+        while i < offset + length {
+            if let r = axBoundsForRange(element: element, offset: i, length: 1) {
+                if let last = lines.last, abs(last.y - r.origin.y) < 3 {
+                    lines[lines.count - 1].endOffset = i
+                } else {
+                    lines.append(LineSpan(startOffset: i, endOffset: i, y: r.origin.y))
+                }
+            }
+            i += step
+        }
+        // Make sure last char is included
+        if let r = axBoundsForRange(element: element, offset: offset + length - 1, length: 1) {
+            if let last = lines.last, abs(last.y - r.origin.y) < 3 {
+                lines[lines.count - 1].endOffset = offset + length - 1
+            }
+        }
+
+        // Query full bounds per line
+        var result: [(CGRect, CGRect)] = []
+        for line in lines {
+            let len = line.endOffset - line.startOffset + 1
+            guard len > 0, let axRect = axBoundsForRange(element: element, offset: line.startOffset, length: len) else { continue }
+            if let rects = convertToViewRects(axRect: axRect, primaryHeight: primaryHeight, screenFrame: screenFrame) {
+                result.append(rects)
+            }
+        }
+        return result
+    }
+
+    private func convertToViewRects(axRect: CGRect, primaryHeight: CGFloat, screenFrame: CGRect) -> (drawRect: CGRect, hitRect: CGRect)? {
+        let appKitY = primaryHeight - axRect.origin.y - axRect.size.height
+        let localX = axRect.origin.x - screenFrame.origin.x
+        let localY = appKitY - screenFrame.origin.y
+
+        guard localY >= -50 && localY <= screenFrame.size.height + 50 &&
+              localX >= -50 && localX <= screenFrame.size.width + 50 else { return nil }
+
+        let drawRect = CGRect(x: localX, y: localY - 2, width: axRect.size.width, height: 3)
+        let hitRect = CGRect(x: localX - 2, y: localY - 6, width: axRect.size.width + 4, height: axRect.size.height + 8)
+        return (drawRect, hitRect)
     }
 
     // MARK: - AX bounds
@@ -188,8 +230,20 @@ final class UnderlineOverlay {
     private func handleGlobalMouseMove(_ event: NSEvent) {
         guard let view = underlineView, let window = overlayWindow else { return }
 
-        // Convert screen point to view-local
         let screenPoint = NSEvent.mouseLocation
+
+        // Check if mouse is over the tooltip window — don't hide
+        if let tooltipWin = tooltip.tooltipWindow, tooltipWin.isVisible {
+            let tooltipFrame = tooltipWin.frame
+            // Add generous padding around tooltip for easier interaction
+            let padded = tooltipFrame.insetBy(dx: -10, dy: -10)
+            if padded.contains(screenPoint) {
+                tooltip.cancelHide()
+                return
+            }
+        }
+
+        // Convert screen point to view-local
         let windowPoint = window.convertPoint(fromScreen: screenPoint)
         let localPoint = view.convert(windowPoint, from: nil)
 

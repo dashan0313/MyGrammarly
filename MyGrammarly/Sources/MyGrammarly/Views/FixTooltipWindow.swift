@@ -28,7 +28,7 @@ final class FixTooltipWindow {
         )
 
         if window == nil {
-            let w = NSWindow(
+            let w = ClickablePanel(
                 contentRect: NSRect(origin: origin, size: size),
                 styleMask: [.borderless],
                 backing: .buffered,
@@ -60,7 +60,7 @@ final class FixTooltipWindow {
     func hide() {
         hideTask?.cancel()
         hideTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
             self.window?.orderOut(nil)
         }
@@ -77,6 +77,18 @@ final class FixTooltipWindow {
 
     var isVisible: Bool { window?.isVisible ?? false }
     var tooltipWindow: NSWindow? { window }
+}
+
+// Panel that accepts clicks without stealing focus from the target app
+private class ClickablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
+        // Add nonactivatingPanel so clicking doesn't activate our app
+        super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel], backing: backingStoreType, defer: flag)
+        self.becomesKeyOnlyIfNeeded = true
+    }
 }
 
 // NSView wrapper that handles mouse tracking for the tooltip
