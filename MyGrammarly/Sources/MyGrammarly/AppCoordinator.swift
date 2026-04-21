@@ -15,7 +15,8 @@ final class AppCoordinator {
             debounceInterval: appState.debounceInterval,
             checker: { text in try await ltClient.check(text: text) }
         )
-        let polishClient = PolishClient(baseURL: appState.ollamaBaseURL, model: appState.modelName)
+        let geminiKey = ProcessInfo.processInfo.environment["GEMINI_API_KEY"] ?? "AIzaSyDizMyg-a4Uzq_FXaj6KEDDFvA5puwT4uA"
+        let polishClient = PolishClient(apiKey: geminiKey)
         self.polishEngine = GrammarEngine(
             debounceInterval: 3.0,
             checker: { text in try await polishClient.check(text: text) }
