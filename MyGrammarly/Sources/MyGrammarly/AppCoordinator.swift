@@ -91,9 +91,6 @@ final class AppCoordinator {
                 debugLog("[Coordinator] polishEngine returned \(suggestions.count) suggestions")
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    for s in suggestions {
-                        debugLog("[Coordinator] polish: '\(s.original.prefix(30))' → '\(s.correction.prefix(30))' offset=\(s.offset) len=\(s.length) kind=\(s.kind)")
-                    }
                     // Filter out sentences that user already fixed or ignored
                     let filtered = suggestions.filter {
                         !self.fixedSentences.contains($0.correction) &&

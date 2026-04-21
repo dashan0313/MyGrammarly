@@ -20,14 +20,14 @@ struct MyGrammarlyTests {
     func testMenuBarIconPaused() {
         let state = AppState()
         state.isPaused = true
-        #expect(state.menuBarIcon == "minus.circle")
+        #expect(state.menuBarIcon == "circle.dashed")
     }
 
     @Test("AppState menuBarIcon when not monitoring")
     func testMenuBarIconNotMonitoring() {
         let state = AppState()
         state.isMonitoring = false
-        #expect(state.menuBarIcon == "minus.circle")
+        #expect(state.menuBarIcon == "circle.dashed")
     }
 
     @Test("AppState menuBarIcon when checking")
@@ -35,7 +35,7 @@ struct MyGrammarlyTests {
         let state = AppState()
         state.isMonitoring = true
         state.isChecking = true
-        #expect(state.menuBarIcon == "ellipsis.circle")
+        #expect(state.menuBarIcon == "circle.dotted.circle")
     }
 
     @Test("AppState menuBarIcon when no errors")
@@ -53,7 +53,7 @@ struct MyGrammarlyTests {
         state.isMonitoring = true
         state.isChecking = false
         state.errors = [GrammarError(original: "teh", correction: "the", reason: "typo", offset: 0, length: 3)]
-        #expect(state.menuBarIcon == "exclamationmark.circle.fill")
+        #expect(state.menuBarIcon == "exclamationmark.circle")
     }
 
     @Test("AppState errorCount")
@@ -67,6 +67,6 @@ struct MyGrammarlyTests {
     @Test("GrammarError id is stable")
     func testGrammarErrorID() {
         let error = GrammarError(original: "teh", correction: "the", reason: "typo", offset: 5, length: 3)
-        #expect(error.id == "5:3:teh")
+        #expect(error.id == "grammar:5:3:teh")
     }
 }

@@ -24,6 +24,10 @@ struct PolishClient: Sendable {
     }
 
     func check(text: String) async throws -> [GrammarError] {
+        if apiKey.isEmpty {
+            debugLog("[Polish] No API key configured, skipping")
+            return []
+        }
         let sentences = splitSentences(text)
         var results: [GrammarError] = []
 
