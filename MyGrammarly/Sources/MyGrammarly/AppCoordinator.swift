@@ -69,9 +69,10 @@ final class AppCoordinator {
                 guard let self else { return }
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    // Split LanguageTool results by kind
-                    self.appState.errors = allErrors.filter { $0.kind == .grammar }
-                    self.appState.polishErrors = allErrors.filter { $0.kind == .polish }
+                    // Filter out user-ignored words, then split by kind
+                    let visible = allErrors.filter { !self.appState.isIgnored($0.original) }
+                    self.appState.errors = visible.filter { $0.kind == .grammar }
+                    self.appState.polishErrors = visible.filter { $0.kind == .polish }
                     self.refreshOverlay()
                 }
             }
@@ -93,8 +94,12 @@ final class AppCoordinator {
                     for s in suggestions {
                         debugLog("[Coordinator] polish: '\(s.original.prefix(30))' → '\(s.correction.prefix(30))' offset=\(s.offset) len=\(s.length) kind=\(s.kind)")
                     }
-                    // Filter out sentences that user already fixed
-                    let filtered = suggestions.filter { !self.fixedSentences.contains($0.correction) && !self.fixedSentences.contains($0.original) }
+                    // Filter out sentences that user already fixed or ignored
+                    let filtered = suggestions.filter {
+                        !self.fixedSentences.contains($0.correction) &&
+                        !self.fixedSentences.contains($0.original) &&
+                        !self.appState.isIgnored($0.original)
+                    }
                     self.appState.polishErrors = filtered
                     self.refreshOverlay()
                 }
@@ -114,6 +119,7 @@ final class AppCoordinator {
         }
         underlineOverlay.onIgnore = { [weak self] error in
             guard let self else { return }
+            self.appState.addToIgnoreList(error.original)  // persist to custom dictionary
             if error.kind == .polish {
                 self.fixedSentences.insert(error.original)
                 self.appState.polishErrors.removeAll { $0.id == error.id }

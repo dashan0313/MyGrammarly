@@ -7,6 +7,10 @@ struct SettingsView: View {
         @Bindable var state = appState
 
         Form {
+            Section("General") {
+                Toggle("Launch at login", isOn: $state.launchAtLogin)
+            }
+
             Section("Ollama") {
                 TextField("Base URL", text: $state.ollamaBaseURL)
                 TextField("Model", text: $state.modelName)
@@ -33,8 +37,29 @@ struct SettingsView: View {
                 .font(.system(.body, design: .monospaced))
                 .frame(height: 80)
             }
+
+            Section("Custom Dictionary") {
+                if state.ignoredWords.isEmpty {
+                    Text("No ignored words yet")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                } else {
+                    ForEach(state.ignoredWords.sorted(), id: \.self) { word in
+                        HStack {
+                            Text(word)
+                            Spacer()
+                            Button("Remove") {
+                                state.ignoredWords.remove(word)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.red)
+                            .font(.caption)
+                        }
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 400, height: 320)
+        .frame(width: 400, height: 480)
     }
 }
