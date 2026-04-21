@@ -7,3 +7,5 @@ LanguageTool/
 WritingTools/
 MyGrammarly.app/
 /tmp/mygrammarly.log
+.claude/
+docs/superpowers/
