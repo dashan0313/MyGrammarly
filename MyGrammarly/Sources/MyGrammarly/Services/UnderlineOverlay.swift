@@ -17,6 +17,22 @@ final class UnderlineOverlay {
 
     // MARK: - Public API
 
+    func update(grammarErrors: [GrammarError], polishErrors: [GrammarError], element: AXUIElement?) {
+        let combined = grammarErrors + polishErrors
+        lastErrors = combined
+        lastElement = element
+
+        guard !combined.isEmpty, let element else {
+            hide()
+            return
+        }
+
+        ensureOverlayWindowExists()
+        refreshUnderlines(errors: combined, element: element)
+        startTrackingTimer()
+    }
+
+    // Convenience overload for single error list (backward compat)
     func update(errors: [GrammarError], element: AXUIElement?) {
         lastErrors = errors
         lastElement = element

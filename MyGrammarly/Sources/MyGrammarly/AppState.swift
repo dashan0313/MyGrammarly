@@ -3,7 +3,9 @@ import SwiftUI
 @Observable
 final class AppState {
     var errors: [GrammarError] = []
+    var polishErrors: [GrammarError] = []
     var isChecking = false
+    var isPolishing = false
     var isPaused = false
     var isMonitoring = false
     var currentAppName: String = ""
@@ -15,10 +17,10 @@ final class AppState {
 
     var menuBarIcon: String {
         if isPaused || !isMonitoring { return "minus.circle" }
-        if isChecking { return "ellipsis.circle" }
-        if errors.isEmpty { return "checkmark.circle" }
+        if isChecking || isPolishing { return "ellipsis.circle" }
+        if errors.isEmpty && polishErrors.isEmpty { return "checkmark.circle" }
         return "exclamationmark.circle.fill"
     }
 
-    var errorCount: Int { errors.count }
+    var errorCount: Int { errors.count + polishErrors.count }
 }

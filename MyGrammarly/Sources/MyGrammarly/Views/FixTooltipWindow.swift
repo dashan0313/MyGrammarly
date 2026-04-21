@@ -110,11 +110,21 @@ private struct FixTooltipView: View {
     let onFix: () -> Void
     let onIgnore: () -> Void
 
+    private var isPolish: Bool { error.kind == .polish }
+
+    private var accentColor: Color {
+        isPolish ? Color(red: 0.8, green: 0.6, blue: 0.2) : .accentColor
+    }
+
+    private var reasonLabel: String {
+        isPolish ? "Style suggestion" : error.reason
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(error.reason)
+            Text(reasonLabel)
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isPolish ? Color(red: 0.8, green: 0.6, blue: 0.2) : Color.secondary)
 
             Button(action: onFix) {
                 Text(error.correction)
@@ -125,7 +135,7 @@ private struct FixTooltipView: View {
                     .padding(.horizontal, 8)
                     .background(
                         RoundedRectangle(cornerRadius: 4)
-                            .fill(Color.accentColor.opacity(0.1))
+                            .fill(accentColor.opacity(0.1))
                     )
             }
             .buttonStyle(.plain)
@@ -152,7 +162,7 @@ private struct FixTooltipView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.gray.opacity(0.2), lineWidth: 0.5)
+                .stroke(accentColor.opacity(0.3), lineWidth: 0.5)
         )
     }
 }

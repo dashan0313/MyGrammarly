@@ -5,6 +5,7 @@ final class AppCoordinator {
     let appState: AppState
     let axMonitor = AXMonitor()
     let grammarEngine: GrammarEngine
+    let polishEngine: GrammarEngine
     private let underlineOverlay = UnderlineOverlay()
 
     init(appState: AppState) {
@@ -14,15 +15,29 @@ final class AppCoordinator {
             debounceInterval: appState.debounceInterval,
             checker: { text in try await ltClient.check(text: text) }
         )
+        let polishClient = PolishClient(baseURL: appState.ollamaBaseURL, model: appState.modelName)
+        self.polishEngine = GrammarEngine(
+            debounceInterval: 3.0,
+            checker: { text in try await polishClient.check(text: text) }
+        )
         setupBindings()
         setupOverlayCallbacks()
         axMonitor.start()
+    }
+
+    private func refreshOverlay() {
+        underlineOverlay.update(
+            grammarErrors: appState.errors,
+            polishErrors: appState.polishErrors,
+            element: axMonitor.currentElement
+        )
     }
 
     private func setupBindings() {
         axMonitor.onTextChanged = { [weak self] text in
             guard let self, !self.appState.isPaused else { return }
             self.grammarEngine.textDidChange(text)
+            self.polishEngine.textDidChange(text)
         }
 
         axMonitor.onFocusChanged = { [weak self] appName, hasTextField in
@@ -33,7 +48,9 @@ final class AppCoordinator {
                 self.appState.isMonitoring = hasTextField
                 if !hasTextField {
                     await self.grammarEngine.reset()
+                    await self.polishEngine.reset()
                     self.appState.errors = []
+                    self.appState.polishErrors = []
                     self.underlineOverlay.hide()
                 }
             }
@@ -46,16 +63,31 @@ final class AppCoordinator {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.appState.errors = errors
-                    self.underlineOverlay.update(
-                        errors: errors,
-                        element: self.axMonitor.currentElement
-                    )
+                    self.refreshOverlay()
                 }
             }
             await grammarEngine.setOnCheckingChanged { [weak self] isChecking in
                 guard let self else { return }
                 Task { @MainActor [weak self] in
                     self?.appState.isChecking = isChecking
+                }
+            }
+        }
+
+        Task { [weak self] in
+            guard let self else { return }
+            await polishEngine.setOnErrorsChanged { [weak self] suggestions in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.appState.polishErrors = suggestions
+                    self.refreshOverlay()
+                }
+            }
+            await polishEngine.setOnCheckingChanged { [weak self] isPolishing in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    self?.appState.isPolishing = isPolishing
                 }
             }
         }
@@ -67,9 +99,13 @@ final class AppCoordinator {
         }
         underlineOverlay.onIgnore = { [weak self] error in
             guard let self else { return }
-            // Remove from current errors without replacing text
-            self.appState.errors.removeAll { $0.id == error.id }
-            self.underlineOverlay.update(errors: self.appState.errors, element: self.axMonitor.currentElement)
+            // Remove from the appropriate list based on kind
+            if error.kind == .polish {
+                self.appState.polishErrors.removeAll { $0.id == error.id }
+            } else {
+                self.appState.errors.removeAll { $0.id == error.id }
+            }
+            self.refreshOverlay()
         }
     }
 
@@ -77,15 +113,21 @@ final class AppCoordinator {
         guard let text = axMonitor.readCurrentText(),
               let element = axMonitor.currentElement else { return }
         _ = TextReplacer.replaceInApp(element: element, currentText: text, error: error)
-        appState.errors.removeAll { $0.id == error.id }
-        underlineOverlay.update(errors: appState.errors, element: axMonitor.currentElement)
+        if error.kind == .polish {
+            appState.polishErrors.removeAll { $0.id == error.id }
+        } else {
+            appState.errors.removeAll { $0.id == error.id }
+        }
+        refreshOverlay()
     }
 
     func fixAll() {
         guard let text = axMonitor.readCurrentText(),
               let element = axMonitor.currentElement else { return }
-        _ = TextReplacer.replaceAllInApp(element: element, currentText: text, errors: appState.errors)
+        let allErrors = appState.errors + appState.polishErrors
+        _ = TextReplacer.replaceAllInApp(element: element, currentText: text, errors: allErrors)
         appState.errors = []
+        appState.polishErrors = []
         underlineOverlay.hide()
     }
 }

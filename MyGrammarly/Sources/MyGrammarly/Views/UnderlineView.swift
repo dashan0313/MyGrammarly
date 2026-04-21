@@ -7,7 +7,8 @@ struct UnderlineEntry {
     let error: GrammarError
 }
 
-// Draws red underlines and detects mouse hover over them.
+// Draws colored underlines and detects mouse hover over them.
+// Grammar errors use red; polish suggestions use tan/brown-yellow.
 final class UnderlineView: NSView {
 
     var entries: [UnderlineEntry] = [] {
@@ -31,16 +32,18 @@ final class UnderlineView: NSView {
         guard !entries.isEmpty else { return }
 
         for (i, entry) in entries.enumerated() {
-            let color: NSColor = (i == hoveredIndex)
-                ? NSColor.red.withAlphaComponent(1.0)
-                : NSColor.red.withAlphaComponent(0.75)
+            let isHovered = (i == hoveredIndex)
+            let baseColor: NSColor = entry.error.kind == .polish
+                ? NSColor(red: 0.8, green: 0.6, blue: 0.2, alpha: 1.0)
+                : NSColor.red
+            let color = baseColor.withAlphaComponent(isHovered ? 1.0 : 0.75)
             color.setStroke()
 
             let path = NSBezierPath()
             let y = entry.rect.midY
             path.move(to: NSPoint(x: entry.rect.minX, y: y))
             path.line(to: NSPoint(x: entry.rect.maxX, y: y))
-            path.lineWidth = (i == hoveredIndex) ? 2.0 : 1.5
+            path.lineWidth = isHovered ? 2.0 : 1.5
             path.stroke()
         }
     }
