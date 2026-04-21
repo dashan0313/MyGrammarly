@@ -71,32 +71,70 @@ final class UnderlineOverlay {
     private func refreshUnderlines(errors: [GrammarError], element: AXUIElement) {
         guard let window = overlayWindow,
               let view = underlineView,
-              let screen = NSScreen.main
+              let screen = NSScreen.screens.first(where: { screen in
+                  // Find the screen that contains the text element
+                  // by checking which screen the first error's AX rect falls in
+                  true // we'll use the screen that contains the window
+              })
         else { return }
 
-        let screenFrame = screen.frame
-        // Expand overlay to cover full screen so any text field position works.
+        // Use the screen that contains the target app's text
+        // For multi-monitor: find correct screen from AX coordinates
+        let primaryScreen = NSScreen.screens.first { $0.frame.origin == .zero } ?? NSScreen.main!
+        let primaryHeight = primaryScreen.frame.size.height
+
+        // Find which screen to overlay on by checking AX bounds of first error
+        var targetScreen = primaryScreen
+        if let firstError = errors.first,
+           let axRect = axBoundsForRange(element: element, offset: firstError.offset, length: firstError.length) {
+            // AX Y origin is top of primary screen. Convert to AppKit to find screen.
+            let appKitY = primaryHeight - axRect.origin.y - axRect.size.height
+            let testPoint = NSPoint(x: axRect.origin.x, y: appKitY)
+            for s in NSScreen.screens {
+                if s.frame.contains(testPoint) {
+                    targetScreen = s
+                    break
+                }
+            }
+        }
+
+        let screenFrame = targetScreen.frame
         window.setFrame(screenFrame, display: false)
         view.frame = CGRect(origin: .zero, size: screenFrame.size)
 
         var viewRects: [CGRect] = []
 
         for error in errors {
-            guard let rect = axBoundsForRange(
+            guard let axRect = axBoundsForRange(
                 element: element,
                 offset: error.offset,
                 length: error.length
             ) else { continue }
 
-            // AX coords: origin top-left of screen. Convert to AppKit bottom-left.
-            let convertedY = screenFrame.height - rect.origin.y - rect.height
-            let viewRect = CGRect(
-                x: rect.origin.x - screenFrame.origin.x,
-                y: convertedY - screenFrame.origin.y,
-                width: rect.width,
-                height: rect.height
+            // AX coords: origin at TOP-LEFT of PRIMARY screen (Y=0 at top).
+            // AppKit coords: origin at BOTTOM-LEFT of PRIMARY screen (Y=0 at bottom).
+            // Step 1: Convert AX Y to AppKit global Y
+            let appKitY = primaryHeight - axRect.origin.y - axRect.size.height
+
+            // Step 2: Convert global AppKit coords to view-local (relative to overlay window)
+            let localX = axRect.origin.x - screenFrame.origin.x
+            let localY = appKitY - screenFrame.origin.y
+
+            // Thin rect below the text, with 2pt gap from text bottom
+            let underlineRect = CGRect(
+                x: localX,
+                y: localY - 2,
+                width: axRect.size.width,
+                height: 3
             )
-            viewRects.append(viewRect)
+
+            debugLog("UnderlineOverlay: '\(error.original)' ax=(\(Int(axRect.origin.x)),\(Int(axRect.origin.y)),\(Int(axRect.width))x\(Int(axRect.height))) → local=(\(Int(localX)),\(Int(localY))) primary=\(Int(primaryHeight)) screen=(\(Int(screenFrame.origin.x)),\(Int(screenFrame.origin.y)),\(Int(screenFrame.width))x\(Int(screenFrame.height)))")
+
+            // Only include if reasonably on screen
+            if localY >= -50 && localY <= screenFrame.size.height + 50 &&
+               localX >= -50 && localX <= screenFrame.size.width + 50 {
+                viewRects.append(underlineRect)
+            }
         }
 
         view.underlineRects = viewRects
