@@ -63,11 +63,13 @@ final class AppCoordinator {
 
         Task { [weak self] in
             guard let self else { return }
-            await grammarEngine.setOnErrorsChanged { [weak self] errors in
+            await grammarEngine.setOnErrorsChanged { [weak self] allErrors in
                 guard let self else { return }
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    self.appState.errors = errors
+                    // Split LanguageTool results by kind
+                    self.appState.errors = allErrors.filter { $0.kind == .grammar }
+                    self.appState.polishErrors = allErrors.filter { $0.kind == .polish }
                     self.refreshOverlay()
                 }
             }

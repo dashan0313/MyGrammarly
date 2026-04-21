@@ -39,10 +39,10 @@ final class AppState {
     ]
 
     var menuBarIcon: String {
-        if isPaused || !isMonitoring { return "minus.circle" }
-        if isChecking || isPolishing { return "ellipsis.circle" }
+        if isPaused || !isMonitoring { return "circle.dashed" }
+        if isChecking || isPolishing { return "circle.dotted.circle" }
         if errors.isEmpty && polishErrors.isEmpty { return "checkmark.circle" }
-        return "exclamationmark.circle.fill"
+        return "exclamationmark.circle"
     }
 
     var errorCount: Int { errors.count + polishErrors.count }

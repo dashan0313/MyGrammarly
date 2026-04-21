@@ -21,7 +21,7 @@ struct LanguageToolClient: Sendable {
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 10
 
-        let body = "language=en-US&disabledRules=\(Self.disabledRules)&text=\(text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text)"
+        let body = "language=en-US&level=picky&disabledRules=\(Self.disabledRules)&text=\(text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text)"
         request.httpBody = Data(body.utf8)
 
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -60,12 +60,18 @@ struct LanguageToolClient: Sendable {
             if Self.isTechTerm(original) { return nil }
 
             let reason = match.shortMessage.isEmpty ? String(match.message.prefix(40)) : match.shortMessage
+
+            // Classify: style/redundancy categories → polish, everything else → grammar
+            let styleCategories: Set<String> = ["STYLE", "REDUNDANCY", "PLAIN_ENGLISH", "TYPOGRAPHY"]
+            let kind: GrammarError.Kind = styleCategories.contains(match.rule.category.id) ? .polish : .grammar
+
             return GrammarError(
                 original: original,
                 correction: replacement,
                 reason: reason,
                 offset: offset,
-                length: length
+                length: length,
+                kind: kind
             )
         }
     }
@@ -132,6 +138,15 @@ private struct LTMatch: Decodable {
     let replacements: [LTReplacement]
     let offset: Int
     let length: Int
+    let rule: LTRule
+}
+
+private struct LTRule: Decodable {
+    let category: LTCategory
+}
+
+private struct LTCategory: Decodable {
+    let id: String
 }
 
 private struct LTReplacement: Decodable {
