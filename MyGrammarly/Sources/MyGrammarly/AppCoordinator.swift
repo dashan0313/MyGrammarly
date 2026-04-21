@@ -16,7 +16,7 @@ final class AppCoordinator {
             debounceInterval: appState.debounceInterval,
             checker: { text in try await ltClient.check(text: text) }
         )
-        let openRouterKey = ProcessInfo.processInfo.environment["OPENROUTER_API_KEY"] ?? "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"
+        let openRouterKey = ProcessInfo.processInfo.environment["OPENROUTER_API_KEY"] ?? ""
         let polishClient = PolishClient(apiKey: openRouterKey)
         self.polishEngine = GrammarEngine(
             debounceInterval: 3.0,
